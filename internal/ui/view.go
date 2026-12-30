@@ -29,12 +29,20 @@ func tail(s string, w int) string {
 	return cell(string(r), w)
 }
 
+// fit drops whole key hints from the end until the rest fits.
+func fit(s string, w int) string {
+	for len(s) > w {
+		s = s[:max(0, strings.LastIndex(s, "   "))]
+	}
+	return s
+}
+
 // scroll gives the first row to draw so that cur stays in view.
 func scroll(cur, n, rows int) int {
 	return max(0, min(cur-rows/2, n-rows))
 }
 
-func (a *app) rows() int { return a.h - 15 }
+func (a *app) rows() int { return a.h - 13 - a.barRows() }
 
 func (a *app) View() string {
 	if a.w == 0 {
@@ -51,9 +59,8 @@ func (a *app) View() string {
 	case a.conn != nil:
 		link = "LINK UP  " + a.host.Name
 	}
-	title := "SNEAKERNET " + a.version
 	rule := t.dim.Render(strings.Repeat("─", in))
-	out := []string{"", t.bright.Render(title) + t.text.Render(fmt.Sprintf("%*s", in-len(title), cellRight(link, in-len(title)-2))), rule}
+	out := append(a.bar("SNEAKERNET "+a.version, link, in), rule)
 
 	var help string
 	var body []string
@@ -71,7 +78,7 @@ func (a *app) View() string {
 			help = "enter connect   o type address   d forget   s setup   tab side   ? help   q quit"
 		}
 		if a.job != nil {
-			help = "x stop copying   " + help
+			help = "x stop copying   tab side   space mark   p put   g get   ? help   q quit"
 		}
 	}
 	space := a.rows() + 3
@@ -80,6 +87,15 @@ func (a *app) View() string {
 	}
 	out = append(append(out, body[:space]...), rule)
 	out = append(out, a.session()...)
+	if a.line != nil {
+		if out[len(out)-1] == "" {
+			out[len(out)-1] = t.dim.Render(cell(a.line.hint, in))
+		}
+		help = "enter ok   esc cancel"
+		if a.line.complete != nil {
+			help = "tab complete   " + help
+		}
+	}
 	switch {
 	case a.line != nil:
 		label := a.line.label + " "
@@ -90,7 +106,7 @@ func (a *app) View() string {
 	default:
 		out = append(out, "")
 	}
-	out = append(out, t.dim.Render(ansi.Truncate(help, in, "")))
+	out = append(out, t.dim.Render(fit(help, in)))
 
 	pad := t.text.Render("  ")
 	for i, l := range out {
@@ -285,7 +301,7 @@ func (a *app) helpView() []string {
 		{"backspace", "up one folder"}, {"space  a", "mark one, mark all"},
 		{"p  g", "put to the host, get from it"}, {"x", "stop copying"},
 		{"n  r  d", "new folder, rename, delete"}, {"/  .  R", "filter, show hidden files, refresh"},
-		{"o  s", "type an address, run setup again"}, {":", "commands: put get cd lcd mkdir connect quit"},
+		{"o  s", "type an address, run setup again"}, {":", "commands: put get cd lcd mkdir connect quit; tab completes"},
 	} {
 		out = append(out, t.text.Render(cell(r[0], 18))+t.dim.Render(r[1]))
 	}

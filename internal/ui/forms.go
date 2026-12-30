@@ -169,8 +169,8 @@ func (s *setup) key(a *app, k string) tea.Cmd {
 	if s.step == 0 {
 		switch k {
 		case "a":
-			return a.prompt("file to read", "~/", func(p string) tea.Cmd {
-				p = hosts.Expand(strings.TrimSpace(p), a.home)
+			c := a.prompt("file to read", "~/", func(p string) tea.Cmd {
+				p = hosts.Expand(unescape(strings.TrimSpace(p)), a.home)
 				if !filepath.IsAbs(p) {
 					p = filepath.Join(a.home, p)
 				}
@@ -182,6 +182,8 @@ func (s *setup) key(a *app, k string) tea.Cmd {
 				s.add(a, filepath.Clean(p), false, true)
 				return nil
 			})
+			a.line.complete = a.completeLocal(false)
+			return c
 		case "enter":
 			s.collect(a)
 		}
@@ -189,8 +191,8 @@ func (s *setup) key(a *app, k string) tea.Cmd {
 	}
 	switch k {
 	case "l":
-		return a.prompt("start in, on this machine", s.start, func(p string) tea.Cmd {
-			p = strings.TrimSpace(p)
+		c := a.prompt("start in, on this machine", escape(s.start), func(p string) tea.Cmd {
+			p = unescape(strings.TrimSpace(p))
 			if fi, err := os.Stat(hosts.Expand(p, a.home)); p != "" && (err != nil || !fi.IsDir()) {
 				a.say("No folder at %s", p)
 				return nil
@@ -198,6 +200,8 @@ func (s *setup) key(a *app, k string) tea.Cmd {
 			s.start = p
 			return nil
 		})
+		a.line.complete = a.completeLocal(true)
+		return c
 	case "e":
 		s.exists = map[string]string{config.Ask: config.Skip, config.Skip: config.KeepBoth, config.KeepBoth: config.Ask}[s.exists]
 	case "t":
@@ -300,7 +304,7 @@ func (s *setup) view(a *app) (body []string, help string) {
 		}
 		return st.Render(cell(box+text, a.w-4))
 	}
-	room := max(3, a.h-15)
+	room := max(3, a.rows())
 	if s.step == 0 {
 		body = append(body, t.bright.Render("SETUP 1 OF 2   Where are your hosts?"), "",
 			t.text.Render("Pick the files to read. They are never changed, and keys are never copied."), "")

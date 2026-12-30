@@ -9,7 +9,9 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"github.com/orbism/sneakernet/internal/config"
 )
 
@@ -279,5 +281,118 @@ func TestSaveAddress(t *testing.T) {
 func TestClean(t *testing.T) {
 	if s := cell("a\x1b[2J\u202eb", 10); strings.ContainsAny(s, "\x1b\u202e") || ansi.StringWidth(s) != 10 {
 		t.Fatalf("%q", s)
+	}
+}
+
+func TestFit(t *testing.T) {
+	if s := fit("p put   g get   ? help", 15); s != "p put   g get" {
+		t.Fatalf("%q", s)
+	}
+}
+
+func TestTabCompletion(t *testing.T) {
+	r := newRig(t)
+	r.a.cfg.Sources = []string{r.home + "/.zshrc"}
+	r.a.reloadHosts()
+	r.write(r.home+"/work/my file's.txt", "spaced")
+	r.write(r.home+"/work/my plan.txt", "plan")
+	r.write(r.home+"/work/Sub Dir/deep/x", "x")
+	r.write(r.far+"/site/pages/x", "x")
+	r.write(r.far+"/site/pictures/x", "x")
+	line := func(typed, want string) {
+		t.Helper()
+		r.keys("esc", ":", typed, "tab")
+		r.until("> " + want)
+		if got := r.a.line.in.Value(); got != want {
+			t.Fatalf("%q became %q, want %q", typed, got, want)
+		}
+	}
+	line("con", "connect ")
+	line("connect the", "connect thebox ")
+	r.keys("enter")
+	r.until("LINK UP  thebox")
+	r.until("site/")
+	r.run(r.a.refresh(onLocal))
+	r.until("my plan.txt")
+
+	line("cd si", "cd site/")
+	line("cd site/p", "cd site/p") // two choices
+	r.until("pages/  pictures/")
+	line("cd site/pag", "cd site/pages/")
+	line("cd ~/si", "cd ~/site/")
+	line("cd ..", "cd ../")
+	r.keys("esc", ":", "cd a", "tab") // a.txt is not a folder
+	r.until("no match")
+	line("lcd sub", `lcd Sub\ Dir/`)
+	line(`lcd Sub\ Dir/d`, `lcd Sub\ Dir/deep/`)
+	line("lcd ~/wo", "lcd ~/work/")
+	line("put b.txt my", `put b.txt my\ `)
+	line(`put b.txt my\ f`, `put b.txt my\ file\'s.txt `)
+	r.keys("enter")
+	r.until("Sent 2 files")
+	if r.read(r.far+"/my file's.txt") != "spaced" || r.read(r.far+"/my plan.txt") != "" {
+		t.Fatal("wrong files sent")
+	}
+	r.keys(":", "put *", "enter")
+	r.until("already on thebox")
+	r.ready()
+	r.keys("S")
+	r.until("skipped")
+	if r.read(r.far+"/.secret") != "" {
+		t.Fatal("* took a hidden file")
+	}
+	r.keys(":", "put b.txt nosuch", "enter")
+	r.until("nothing was copied")
+}
+
+func TestSplit(t *testing.T) {
+	got := fmt.Sprintf("%q", split(`a\ b "c d"  'e "f' g`))
+	if got != `["a b" "c d" "e \"f" "g"]` {
+		t.Fatal(got)
+	}
+	for _, s := range []string{`it's`, `a b`, `q"\z`} {
+		if unescape(escape(s)) != s {
+			t.Fatal(s)
+		}
+	}
+}
+
+func TestSneakersWalk(t *testing.T) {
+	r := newRig(t)
+	was := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(was) })
+	for _, size := range [][2]int{{72, 20}, {80, 24}, {72, 28}, {100, 30}, {220, 60}} {
+		r.do(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		still := r.a.View()
+		if !strings.Contains(still, "SNEAKERNET") && !strings.Contains(r.screen(), "SNEAKERNET") {
+			t.Fatal("no title")
+		}
+		r.a.job = &running{began: time.Now()}
+		if r.a.startWalk() != nil {
+			t.Fatal("walked for a quick copy")
+		}
+		r.a.job.began = time.Now().Add(-time.Minute)
+		if r.a.startWalk() == nil || r.a.startWalk() != nil {
+			t.Fatal("should set off exactly once")
+		}
+		steps := 0
+		for ; r.a.walk.on; steps++ {
+			if steps == 20 {
+				r.a.job = nil // copy finishes: they still walk home
+			}
+			for i, l := range strings.Split(r.a.View(), "\n") {
+				if n := ansi.StringWidth(l); n != size[0] {
+					t.Fatalf("%v step %d line %d is %d wide", size, steps, i, n)
+				}
+			}
+			r.a.stepWalk()
+			if steps > 1000 {
+				t.Fatal("never came home")
+			}
+		}
+		if steps < 30 || r.a.View() != still {
+			t.Fatal("did not end where they began", size, steps)
+		}
 	}
 }

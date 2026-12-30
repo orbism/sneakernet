@@ -56,6 +56,7 @@ type app struct {
 
 	queue []job
 	job   *running
+	walk  stroll
 }
 
 // question takes one key. Esc is always the harmless answer.
@@ -70,6 +71,9 @@ type prompt struct {
 	in     textinput.Model
 	ok     func(string) tea.Cmd
 	change func(string)
+
+	complete completer // nil when tab has nothing to offer
+	hint     string    // the choices, after tab
 }
 
 type job struct {
@@ -83,7 +87,8 @@ type running struct {
 	cancel context.CancelFunc
 	rate   float64
 	last   int64
-	at     time.Time
+	at     time.Time // of the last speed reading
+	began  time.Time
 }
 
 type (
@@ -362,7 +367,7 @@ func (a *app) next() tea.Cmd {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &running{job: a.queue[0], cancel: cancel, at: time.Now()}
+	r := &running{job: a.queue[0], cancel: cancel, at: time.Now(), began: time.Now()}
 	a.queue = a.queue[1:]
 	a.job = r
 	rule := map[string]copier.Action{config.Skip: copier.Skip, config.KeepBoth: copier.KeepBoth}
@@ -586,13 +591,24 @@ func (a *app) command(s string) tea.Cmd {
 				return []entry{e} // a whole name, spaces and all
 			}
 		}
-		for _, w := range strings.Fields(rest) {
-			hit := false
+		seen := map[string]bool{}
+		add := func(fits func(entry) bool) (hit bool) {
 			for _, e := range p.all {
-				if ok, _ := path.Match(w, e.name); ok || e.name == w {
-					out, hit = append(out, e), true
+				if fits(e) {
+					hit = true
+					if !seen[e.name] {
+						out = append(out, e)
+						seen[e.name] = true
+					}
 				}
 			}
+			return hit
+		}
+		for _, w := range split(rest) {
+			hit := add(func(e entry) bool { return e.name == w }) || add(func(e entry) bool {
+				ok, _ := path.Match(w, e.name) // like a shell, * leaves dot files alone
+				return ok && (e.name[0] != '.' || w[0] == '.')
+			})
 			if !hit {
 				a.say("No %s here, so nothing was copied", w)
 				return nil
@@ -613,9 +629,9 @@ func (a *app) command(s string) tea.Cmd {
 		}
 		return a.copy(side, es)
 	case "lcd":
-		return a.cd(onLocal, rest)
+		return a.cd(onLocal, unescape(rest))
 	case "cd":
-		return a.cd(onRemote, rest)
+		return a.cd(onRemote, unescape(rest))
 	case "mkdir":
 		if a.focus == onRemote && a.conn != nil || a.focus == onLocal {
 			return a.mkdir(rest)
@@ -700,6 +716,8 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		p.show(m.dir, m.es, m.focus)
 	case dialedMsg:
 		return a.dialed(m)
+	case completedMsg:
+		a.completed(m)
 	case testedMsg:
 		if a.setup != nil {
 			a.setup.tests[m.name] = m.text
@@ -716,6 +734,8 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		a.waiting = &m
 	case doneMsg:
 		return a.done(m)
+	case walkMsg:
+		return a.stepWalk()
 	case quitMsg:
 		return tea.Quit
 	case tickMsg:
@@ -727,7 +747,7 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 			a.job.rate = 0.7*a.job.rate + 0.3*float64(done-a.job.last)/dt
 			a.job.last, a.job.at = done, now
 		}
-		return tick()
+		return tea.Batch(tick(), a.startWalk())
 	case didMsg:
 		if m.err != nil {
 			a.say("%v", m.err)
@@ -811,7 +831,9 @@ func (a *app) key(m tea.KeyMsg) tea.Cmd {
 		a.setup = newSetup(a, false)
 		return nil
 	case ":":
-		return a.prompt(">", "", a.command)
+		c := a.prompt(">", "", a.command)
+		a.line.complete = a.completeCommand
+		return c
 	case "p":
 		return a.copy(onLocal, a.local.picked())
 	case "g":
@@ -833,7 +855,10 @@ func (a *app) key(m tea.KeyMsg) tea.Cmd {
 
 func (a *app) typing(m tea.KeyMsg) tea.Cmd {
 	l := a.line
+	l.hint = ""
 	switch m.String() {
+	case "tab":
+		return a.complete()
 	case "esc":
 		a.line = nil
 		if l.change != nil {

@@ -4,7 +4,11 @@
 
 Copy files over ssh in a retro amber terminal. Your files on the left, the host's on the right.
 
+![sneakernet copying dingdong.jpg to a host called toaster](docs/screenshot.png)
+
 It uses the ssh you already have. Keys, agent, Keychain and `~/.ssh/config` work as they do now, and shell aliases such as `alias thebox="ssh -i ~/.ssh/key me@host"` show up as hosts.
+
+When a copy takes more than a couple of seconds, the sneakers walk it over.
 
 ## Install
 
@@ -37,7 +41,7 @@ The first run asks which files in your home folder to read hosts from, then whic
 | `n`, `r`, `d` | new folder, rename, delete |
 | `/`, `.`, `R` | filter, show hidden files, refresh |
 | `o` | type an address, and save it if you like |
-| `:` | type a command: `put *.jpg`, `get logs`, `cd`, `lcd`, `mkdir`, `connect`, `quit` |
+| `:` | type a command: `put *.jpg`, `get logs`, `cd`, `lcd`, `mkdir`, `connect`, `quit`. `tab` completes commands, files, folders and hosts |
 | `?`, `q` | help, quit |
 
 ## Your files
@@ -55,7 +59,7 @@ Settings are in `~/.config/sneakernet/config.json`.
 
 - Aliases that use variables other than `$HOME`, or run other commands, are skipped. Type those addresses with `o`.
 - Links to folders inside a copied folder are skipped and listed.
-- Needs a window of 72 by 20 or more. Colours look best in a terminal with full colour.
+- Needs a window of 72 by 20 or more. Colours look best in a terminal with full colour. With 16 colours or fewer, the sneakers stay home.
 
 ## Coming
 
