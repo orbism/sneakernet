@@ -15,26 +15,24 @@ import (
 // light levels as a hex digit, from 0 (background) to f, so any theme can colour it.
 type art struct{ Shape, Ink, Paper []string }
 
-// sneakers is a pair standing still, and one full cycle of them walking to the right.
-type sneakers struct {
-	Still art
-	Walk  []art
-}
-
 //go:embed sneakers.json
 var sneakerData []byte
 
-var bigSneakers, smallSneakers = func() (sneakers, sneakers) {
-	var d struct{ Big, Small sneakers }
-	if err := json.Unmarshal(sneakerData, &d); err != nil {
+// sneakers is a pair standing still, and one full cycle of them walking to the right.
+var sneakers = func() (s struct {
+	Still art
+	Walk  []art
+}) {
+	if err := json.Unmarshal(sneakerData, &s); err != nil {
 		panic(err)
 	}
-	return d.Big, d.Small
+	return s
 }()
 
 const (
 	walkPace  = 110 * time.Millisecond
 	walkAfter = 2 * time.Second // quick copies are over before anyone sees them
+	walkHome  = -4              // where the first step lines up with the standing pair
 )
 
 type walkMsg struct{}
@@ -47,20 +45,15 @@ type stroll struct {
 	away  bool // has left the right edge and is coming round again
 }
 
-// pair picks the sneakers that suit the window: none if there are too few colours to shade them.
-func (a *app) pair() (s sneakers, stride, start int, ok bool) {
-	if p := lipgloss.ColorProfile(); p != termenv.TrueColor && p != termenv.ANSI256 {
-		return s, 0, 0, false
-	}
-	if a.h < 28 {
-		return smallSneakers, 1, -6, true
-	}
-	return bigSneakers, 2, -10, true
+// shaded is false when the terminal has too few colours to draw the sneakers.
+func shaded() bool {
+	p := lipgloss.ColorProfile()
+	return p == termenv.TrueColor || p == termenv.ANSI256
 }
 
 func (a *app) barRows() int {
-	if s, _, _, ok := a.pair(); ok {
-		return len(s.Still.Shape)
+	if shaded() {
+		return len(sneakers.Still.Shape)
 	}
 	return 1
 }
@@ -71,28 +64,26 @@ func walkTick() tea.Cmd {
 
 // startWalk sets the pair off once a copy has been running for a while.
 func (a *app) startWalk() tea.Cmd {
-	_, _, start, ok := a.pair()
-	if !ok || a.walk.on || a.job == nil || time.Since(a.job.began) < walkAfter {
+	if !shaded() || a.walk.on || a.job == nil || time.Since(a.job.began) < walkAfter {
 		return nil
 	}
-	a.walk = stroll{on: true, x: start}
+	a.walk = stroll{on: true, x: walkHome}
 	return walkTick()
 }
 
 // stepWalk moves them on. When the copies are done they finish the lap and stop at home.
 func (a *app) stepWalk() tea.Cmd {
-	s, stride, start, ok := a.pair()
-	if !ok || !a.walk.on {
+	if !shaded() || !a.walk.on {
 		a.walk = stroll{}
 		return nil
 	}
 	w := &a.walk
-	w.frame = (w.frame + 1) % len(s.Walk)
-	w.x += stride
+	w.frame = (w.frame + 1) % len(sneakers.Walk)
+	w.x++
 	if w.x > a.w {
-		w.x, w.away = -len(s.Walk[0].Ink[0]), true
+		w.x, w.away = -len(sneakers.Walk[0].Ink[0]), true
 	}
-	if w.away && w.x >= start {
+	if w.away && w.x >= walkHome {
 		if w.away = false; a.job == nil {
 			a.walk = stroll{}
 			return nil
@@ -108,7 +99,7 @@ func (a *app) bar(title, link string, w int) []string {
 		ink, paper byte // light levels, or 0 and a style for text
 		text       *lipgloss.Style
 	}
-	s, _, _, ok := a.pair()
+	ok := shaded()
 	rows := make([][]spot, a.barRows())
 	for y := range rows {
 		rows[y] = make([]spot, w)
@@ -118,7 +109,7 @@ func (a *app) bar(title, link string, w int) []string {
 	}
 	at := 0
 	if ok {
-		at = len(s.Still.Ink[0]) + 2
+		at = len(sneakers.Still.Ink[0]) + 2
 	}
 	last := rows[len(rows)-1]
 	write := func(x int, text string, st *lipgloss.Style) {
@@ -132,9 +123,9 @@ func (a *app) bar(title, link string, w int) []string {
 	write(at, title, &a.th.bright)
 	write(w-lipgloss.Width(link), link, &a.th.text)
 	if ok {
-		pic, x0 := s.Still, 0
+		pic, x0 := sneakers.Still, 0
 		if a.walk.on {
-			pic, x0 = s.Walk[a.walk.frame%len(s.Walk)], a.walk.x
+			pic, x0 = sneakers.Walk[a.walk.frame%len(sneakers.Walk)], a.walk.x
 		}
 		for y, row := range pic.Shape {
 			for x, r := range []rune(row) {
