@@ -29,6 +29,8 @@ snet me@host      # connect to any address
 snet --setup      # choose files and hosts again
 ```
 
+It opens with a short intro. Press enter to skip it after three seconds, or set `REDUCE_MOTION=1` to keep it still.
+
 The first run asks which files in your home folder to read hosts from, then which hosts to list.
 
 | Key | Does |

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,12 +30,13 @@ func tail(s string, w int) string {
 	return cell(string(r), w)
 }
 
-// fit drops whole key hints from the end until the rest fits.
+// fit drops whole key hints until the rest fits, keeping the last, which is how to leave.
 func fit(s string, w int) string {
-	for len(s) > w {
-		s = s[:max(0, strings.LastIndex(s, "   "))]
+	hints := strings.Split(s, "   ")
+	for len(hints) > 1 && ansi.StringWidth(strings.Join(hints, "   ")) > w {
+		hints = slices.Delete(hints, len(hints)-2, len(hints)-1)
 	}
-	return s
+	return strings.Join(hints, "   ")
 }
 
 // scroll gives the first row to draw so that cur stays in view.
@@ -47,6 +49,9 @@ func (a *app) rows() int { return a.h - 13 - a.barRows() }
 func (a *app) View() string {
 	if a.w == 0 {
 		return ""
+	}
+	if !a.began.IsZero() {
+		return intro("SNEAKERNET", a.th.ink(), a.w, a.h, time.Since(a.began), still())
 	}
 	if a.w < 72 || a.h < 20 {
 		return fmt.Sprintf("sneakernet needs a window of 72 by 20 or more.\nThis one is %d by %d.", a.w, a.h)
@@ -73,12 +78,12 @@ func (a *app) View() string {
 		body, help = a.helpView(), "any key goes back"
 	default:
 		body = a.panes()
-		help = "tab side   space mark   enter open   p put   g get   / filter   h hosts   ? help   q quit"
+		help = "? help   tab side   space mark   enter open   p put   g get   / filter   h hosts   q quit"
 		if a.focus == onHosts {
-			help = "enter connect   o type address   d forget   s setup   tab side   ? help   q quit"
+			help = "? help   enter connect   o type address   d forget   s setup   tab side   q quit"
 		}
 		if a.job != nil {
-			help = "x stop copying   tab side   space mark   p put   g get   ? help   q quit"
+			help = "? help   x stop copying   tab side   space mark   p put   g get   q quit"
 		}
 	}
 	space := a.rows() + 3
@@ -106,7 +111,9 @@ func (a *app) View() string {
 	default:
 		out = append(out, "")
 	}
-	out = append(out, t.dim.Render(fit(help, in)))
+	mark := fmt.Sprintf("© %d %s", time.Now().Year(), brand)
+	room := in - lipgloss.Width(mark) - 3
+	out = append(out, t.dim.Render(cell(fit(help, room), room)+"   "+mark))
 
 	pad := t.text.Render("  ")
 	for i, l := range out {

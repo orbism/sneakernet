@@ -53,6 +53,7 @@ type app struct {
 	setup   *setup
 	help    bool
 	leaving bool
+	began   time.Time // the intro is on until this is zero again
 
 	queue []job
 	job   *running
@@ -151,7 +152,7 @@ func Run(version, target string, forceSetup bool) error {
 		a.host = h
 	}
 	p := tea.NewProgram(a, tea.WithAltScreen())
-	a.send = p.Send
+	a.send, a.began = p.Send, time.Now()
 	_, err = p.Run()
 	if a.conn != nil {
 		a.conn.Close()
@@ -217,6 +218,9 @@ func (a *app) say(f string, v ...any) {
 
 func (a *app) Init() tea.Cmd {
 	cmds := []tea.Cmd{a.open(onLocal, a.local.dir, "")}
+	if !a.began.IsZero() {
+		cmds = append(cmds, introTick())
+	}
 	if a.setup == nil && a.host.Dest != "" {
 		cmds = append(cmds, a.connect(a.host))
 	}
@@ -309,6 +313,7 @@ func (a *app) dialed(m dialedMsg) tea.Cmd {
 		return nil
 	}
 	if errors.Is(m.err, fsys.ErrNeedsYou) {
+		a.began = time.Time{} // ssh needs the screen now
 		if !m.tty {
 			k := &asker{seq: m.seq, h: m.h}
 			return tea.Exec(k, func(error) tea.Msg { return k.out })
@@ -734,6 +739,8 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		a.waiting = &m
 	case doneMsg:
 		return a.done(m)
+	case introMsg:
+		return a.introStep()
 	case walkMsg:
 		return a.stepWalk()
 	case quitMsg:
@@ -756,6 +763,9 @@ func (a *app) update(msg tea.Msg) tea.Cmd {
 		}
 		return a.open(m.side, a.side(m.side).dir, m.focus)
 	case tea.KeyMsg:
+		if !a.began.IsZero() {
+			return a.introKey(m.String())
+		}
 		return a.key(m)
 	default: // cursor blinking
 		if a.line != nil {

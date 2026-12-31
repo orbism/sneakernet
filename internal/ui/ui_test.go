@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 	"github.com/orbism/sneakernet/internal/config"
+	"github.com/orbism/sneakernet/internal/fsys"
 )
 
 // rig runs the app without a terminal, against the system's sftp-server behind a stand-in ssh.
@@ -285,7 +286,7 @@ func TestClean(t *testing.T) {
 }
 
 func TestFit(t *testing.T) {
-	if s := fit("p put   g get   ? help", 15); s != "p put   g get" {
+	if s := fit("p put   g get   ? help", 15); s != "p put   ? help" {
 		t.Fatalf("%q", s)
 	}
 }
@@ -394,5 +395,52 @@ func TestSneakersWalk(t *testing.T) {
 		if steps < 30 || r.a.View() != still {
 			t.Fatal("did not end where they began", size, steps)
 		}
+	}
+}
+
+func TestFooter(t *testing.T) {
+	r := newRig(t)
+	for _, w := range []int{72, 100, 200} {
+		r.do(tea.WindowSizeMsg{Width: w, Height: 24})
+		lines := strings.Split(r.screen(), "\n")
+		last := strings.TrimRight(lines[len(lines)-1], " ")
+		if !strings.HasSuffix(last, fmt.Sprintf("© %d orbtech.io", time.Now().Year())) || !strings.Contains(last, "? help") || !strings.Contains(last, "q quit") || ansi.StringWidth(last) != w-2 {
+			t.Errorf("%d wide: %q", w, last)
+		}
+	}
+}
+
+func TestIntro(t *testing.T) {
+	r := newRig(t)
+	shows := func(ago time.Duration) bool {
+		r.a.began = time.Now().Add(-ago)
+		return strings.Contains(r.screen(), byline)
+	}
+	if !shows(4 * time.Second) {
+		t.Fatalf("no intro:\n%s", r.screen())
+	}
+	for _, s := range [][2]int{{100, 30}, {72, 20}, {30, 6}, {5, 2}, {1, 1}} {
+		r.a.w, r.a.h = s[0], s[1]
+		if n := strings.Count(r.a.View(), "\n") + 1; n != s[1] {
+			t.Errorf("%v: %d lines", s, n)
+		}
+	}
+	r.a.w, r.a.h = 100, 30
+	r.a.began = time.Now()
+	if r.keys("enter", "d"); r.a.began.IsZero() || r.a.ask != nil {
+		t.Error("a key got through early")
+	}
+	shows(introSkip)
+	if r.keys("enter"); !r.a.began.IsZero() {
+		t.Error("enter did not skip it")
+	}
+	shows(introEnd)
+	if r.do(introMsg{}); !r.a.began.IsZero() {
+		t.Error("it did not end by itself")
+	}
+	r.a.began = time.Now()
+	r.a.dialed(dialedMsg{seq: r.a.dialSeq, err: fsys.ErrNeedsYou})
+	if !r.a.began.IsZero() {
+		t.Error("ssh has to wait for the intro")
 	}
 }
